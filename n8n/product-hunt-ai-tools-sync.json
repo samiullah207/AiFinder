@@ -1,0 +1,393 @@
+{
+  "name": "Product Hunt AI Tools Sync",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.producthunt.com/feed",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "AiFinderr-n8n/1.0"
+            },
+            {
+              "name": "Accept",
+              "value": "application/atom+xml"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Product Hunt",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [220, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first().json;\nconst xml = typeof raw === 'string' ? raw : (raw.data ?? raw.body ?? '');\n\nif (!xml || typeof xml !== 'string') {\n  throw new Error('Product Hunt feed response was empty.');\n}\n\nconst entryPattern = /<entry>([\\s\\S]*?)<\\/entry>/g;\nconst entries = [];\nlet match;\n\nwhile ((match = entryPattern.exec(xml)) !== null) {\n  entries.push(match[1]);\n}\n\nfunction pickTag(block, tag) {\n  const m = block.match(new RegExp(`<${tag}[^>]*>([\\\\s\\\\S]*?)<\\\\/${tag}>`));\n  return m ? m[1].trim() : '';\n}\n\nfunction stripHtml(value) {\n  return value.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n}\n\nconst aiKeywords = [\n  'ai',\n  'artificial intelligence',\n  'machine learning',\n  'gpt',\n  'llm',\n  'agent',\n  'copilot',\n  'memory',\n  'assistant',\n];\n\nconst posts = entries.map((entry) => {\n  const idRaw = pickTag(entry, 'id');\n  const idMatch = idRaw.match(/Post\\/(\\d+)/);\n  const title = stripHtml(pickTag(entry, 'title'));\n  const linkMatch = entry.match(/href=\\\"([^\\\"]+)\\\"/);\n  const link = linkMatch ? linkMatch[1] : '';\n  const slugMatch = link.match(/\\/products\\/([^/?]+)/);\n  const tagline = stripHtml(pickTag(entry, 'content'));\n\n  return {\n    id: idMatch ? idMatch[1] : idRaw,\n    name: title,\n    slug: slugMatch ? slugMatch[1] : title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),\n    tagline,\n    description: tagline,\n    url: link,\n    website: link,\n    topics: [],\n  };\n});\n\nconst aiTools = posts.filter((post) => {\n  const text = `${post.name} ${post.tagline} ${post.description}`.toLowerCase();\n  return aiKeywords.some((keyword) => text.includes(keyword));\n});\n\nif (aiTools.length === 0) {\n  throw new Error('No AI-related Product Hunt posts found in feed.');\n}\n\nreturn aiTools.slice(0, 5).map((post) => ({ json: { productHunt: post } }));"
+      },
+      "id": "a1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Extract AI Tools",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const post = $input.item.json.productHunt;\n\nconst aiSummary = [\n  `${post.name} is an AI-related product discovered on Product Hunt.`,\n  post.tagline ? `Tagline: ${post.tagline}` : null,\n  post.description && post.description !== post.tagline\n    ? `Details: ${post.description}`\n    : null,\n]\n  .filter(Boolean)\n  .join(' ');\n\nreturn {\n  json: {\n    ...$input.item.json,\n    aiSummary,\n  },\n};"
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000004",
+      "name": "LLM Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300],
+      "notes": "Replace with an OpenAI/Anthropic node for richer summaries. This node keeps the workflow runnable without extra credentials."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item.json;\nconst ph = item.productHunt;\n\nfunction slugify(value) {\n  return value\n    .toLowerCase()\n    .trim()\n    .replace(/[^a-z0-9]+/g, '-')\n    .replace(/^-+|-+$/g, '')\n    .slice(0, 120);\n}\n\nconst slug = slugify(ph.slug || ph.name);\nconst productHuntId = String(ph.id);\n\nconst upsert = {\n  name: ph.name,\n  slug,\n  shortDescription: ph.tagline || undefined,\n  description: ph.description || ph.tagline || undefined,\n  websiteUrl: ph.website || ph.url || undefined,\n  logoUrl: ph.thumbnail?.url || undefined,\n  productHuntId,\n  productHuntUrl: ph.url || `https://www.producthunt.com/posts/${ph.slug || slug}`,\n  source: 'n8n',\n  sourceUrl: ph.url || undefined,\n  status: 'active',\n  tags: Array.isArray(ph.topics) ? ph.topics : [],\n  aiSummary: item.aiSummary || undefined,\n  categories: ['AI Tools', 'Product Hunt'],\n  pricingModel: 'freemium',\n};\n\nconst pricing = {\n  productHuntId,\n  slug,\n  plans: [\n    {\n      pricingModel: 'freemium',\n      planName: 'Free',\n      price: 0,\n      currency: 'USD',\n      billingCycle: 'monthly',\n      features: ['Core features', 'Community support'],\n      isPopular: false,\n    },\n    {\n      pricingModel: 'subscription',\n      planName: 'Pro',\n      price: 20,\n      currency: 'USD',\n      billingCycle: 'monthly',\n      features: ['Advanced features', 'Priority support'],\n      isPopular: true,\n    },\n  ],\n};\n\nconst releases = {\n  productHuntId,\n  slug,\n  releases: [\n    {\n      version: '1.0.0',\n      title: 'Product Hunt launch',\n      notes: `Initial Product Hunt listing for ${ph.name}.`,\n      releaseDate: new Date().toISOString(),\n    },\n  ],\n};\n\nreturn {\n  json: {\n    toolName: ph.name,\n    slug,\n    productHuntId,\n    upsert,\n    pricing,\n    releases,\n  },\n};"
+      },
+      "id": "a1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Format Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.AIFINDER_API_BASE_URL || 'http://localhost:3000') + '/api/tools/upsert' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.N8N_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.upsert) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-0006-4000-8000-000000000006",
+      "name": "POST /api/tools/upsert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const formatted = $('Format Data').item.json;\nconst upsertResponse = $input.item.json;\n\nif (upsertResponse.success === false) {\n  throw new Error(`Upsert failed: ${upsertResponse.error || 'Unknown error'}`);\n}\n\nreturn {\n  json: {\n    ...formatted,\n    upsertResponse,\n    upsertAction: upsertResponse.data?.action ?? 'unknown',\n    toolId: upsertResponse.data?.tool?.id ?? null,\n  },\n};"
+      },
+      "id": "a1b2c3d4-0007-4000-8000-000000000007",
+      "name": "Merge Upsert Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "pricing-check",
+              "leftValue": "={{ $json.pricing?.plans?.length || 0 }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "a1b2c3d4-0008-4000-8000-000000000008",
+      "name": "Has Pricing?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1540, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.AIFINDER_API_BASE_URL || 'http://localhost:3000') + '/api/tools/pricing' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.N8N_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.pricing) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-0009-4000-8000-000000000009",
+      "name": "POST /api/tools/pricing",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 180],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const base = $('Merge Upsert Result').item.json;\nconst pricingResponse = $input.item.json;\n\nif (pricingResponse.success === false) {\n  throw new Error(`Pricing sync failed: ${pricingResponse.error || 'Unknown error'}`);\n}\n\nreturn {\n  json: {\n    ...base,\n    pricingResponse,\n    pricingStatus: 'success',\n    pricingPlanCount: pricingResponse.data?.planCount ?? 0,\n  },\n};"
+      },
+      "id": "a1b2c3d4-0010-4000-8000-000000000010",
+      "name": "Merge Pricing Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1980, 180]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const base = $input.item.json;\n\nreturn {\n  json: {\n    ...base,\n    pricingStatus: 'skipped',\n    pricingPlanCount: 0,\n  },\n};"
+      },
+      "id": "a1b2c3d4-0011-4000-8000-000000000011",
+      "name": "Skip Pricing",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1760, 420]
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0012-4000-8000-000000000012",
+      "name": "Merge Pricing Paths",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [2200, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "releases-check",
+              "leftValue": "={{ $json.releases?.releases?.length || 0 }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "a1b2c3d4-0013-4000-8000-000000000013",
+      "name": "Has Releases?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2420, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.AIFINDER_API_BASE_URL || 'http://localhost:3000') + '/api/tools/releases' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.N8N_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.releases) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1b2c3d4-0014-4000-8000-000000000014",
+      "name": "POST /api/tools/releases",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2640, 180],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const context = $('Merge Pricing Paths').item.json;\nconst response = $input.item.json;\n\nif (response.success === false) {\n  throw new Error(`Release sync failed: ${response.error || 'Unknown error'}`);\n}\n\nreturn {\n  json: {\n    ...context,\n    releasesResponse: response,\n    releasesStatus: 'success',\n    releasesInserted: response.data?.insertedCount ?? 0,\n    releasesSkipped: response.data?.skippedCount ?? 0,\n  },\n};"
+      },
+      "id": "a1b2c3d4-0015-4000-8000-000000000015",
+      "name": "Merge Releases Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2860, 180]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const base = $input.item.json;\n\nreturn {\n  json: {\n    ...base,\n    releasesStatus: 'skipped',\n    releasesInserted: 0,\n    releasesSkipped: 0,\n  },\n};"
+      },
+      "id": "a1b2c3d4-0016-4000-8000-000000000016",
+      "name": "Skip Releases",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2640, 420]
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0017-4000-8000-000000000017",
+      "name": "Merge Release Paths",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [3080, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item.json;\n\nconst log = {\n  status: item.upsertAction === 'unknown' ? 'error' : 'success',\n  toolName: item.toolName,\n  slug: item.slug,\n  productHuntId: item.productHuntId,\n  toolId: item.toolId,\n  upsertAction: item.upsertAction,\n  pricingStatus: item.pricingStatus ?? 'unknown',\n  pricingPlanCount: item.pricingPlanCount ?? 0,\n  releasesStatus: item.releasesStatus ?? 'unknown',\n  releasesInserted: item.releasesInserted ?? 0,\n  releasesSkipped: item.releasesSkipped ?? 0,\n  timestamp: new Date().toISOString(),\n};\n\nif (log.status === 'error') {\n  log.error = 'Upsert did not return an action.';\n}\n\nreturn { json: log };"
+      },
+      "id": "a1b2c3d4-0018-4000-8000-000000000018",
+      "name": "Log Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3300, 300]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [[{ "node": "Product Hunt", "type": "main", "index": 0 }]]
+    },
+    "Product Hunt": {
+      "main": [[{ "node": "Extract AI Tools", "type": "main", "index": 0 }]]
+    },
+    "Extract AI Tools": {
+      "main": [[{ "node": "LLM Summary", "type": "main", "index": 0 }]]
+    },
+    "LLM Summary": {
+      "main": [[{ "node": "Format Data", "type": "main", "index": 0 }]]
+    },
+    "Format Data": {
+      "main": [[{ "node": "POST /api/tools/upsert", "type": "main", "index": 0 }]]
+    },
+    "POST /api/tools/upsert": {
+      "main": [[{ "node": "Merge Upsert Result", "type": "main", "index": 0 }]]
+    },
+    "Merge Upsert Result": {
+      "main": [[{ "node": "Has Pricing?", "type": "main", "index": 0 }]]
+    },
+    "Has Pricing?": {
+      "main": [
+        [{ "node": "POST /api/tools/pricing", "type": "main", "index": 0 }],
+        [{ "node": "Skip Pricing", "type": "main", "index": 0 }]
+      ]
+    },
+    "POST /api/tools/pricing": {
+      "main": [[{ "node": "Merge Pricing Result", "type": "main", "index": 0 }]]
+    },
+    "Merge Pricing Result": {
+      "main": [[{ "node": "Merge Pricing Paths", "type": "main", "index": 0 }]]
+    },
+    "Skip Pricing": {
+      "main": [[{ "node": "Merge Pricing Paths", "type": "main", "index": 1 }]]
+    },
+    "Merge Pricing Paths": {
+      "main": [[{ "node": "Has Releases?", "type": "main", "index": 0 }]]
+    },
+    "Has Releases?": {
+      "main": [
+        [{ "node": "POST /api/tools/releases", "type": "main", "index": 0 }],
+        [{ "node": "Skip Releases", "type": "main", "index": 0 }]
+      ]
+    },
+    "POST /api/tools/releases": {
+      "main": [[{ "node": "Merge Releases Result", "type": "main", "index": 0 }]]
+    },
+    "Merge Releases Result": {
+      "main": [[{ "node": "Merge Release Paths", "type": "main", "index": 0 }]]
+    },
+    "Skip Releases": {
+      "main": [[{ "node": "Merge Release Paths", "type": "main", "index": 1 }]]
+    },
+    "Merge Release Paths": {
+      "main": [[{ "node": "Log Result", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

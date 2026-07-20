@@ -1,0 +1,225 @@
+# AI Tools API Examples
+
+Base URL (local): `http://localhost:3000`
+
+Authentication for write endpoints:
+
+- Header: `x-api-key: YOUR_N8N_API_KEY`
+- Or: `Authorization: Bearer YOUR_N8N_API_KEY`
+
+Set `N8N_API_KEY` in your `.env` file before testing POST routes.
+
+---
+
+## 1. Upsert Tool
+
+`POST /api/tools/upsert`
+
+Creates a tool when no match exists on `productHuntId`, `slug`, or `websiteUrl`.
+Updates the existing tool when a match is found.
+
+```http
+POST http://localhost:3000/api/tools/upsert
+Content-Type: application/json
+x-api-key: YOUR_N8N_API_KEY
+
+{
+  "name": "Cursor",
+  "slug": "cursor",
+  "shortDescription": "AI-powered code editor",
+  "description": "Cursor is an AI-first code editor built for pair programming with AI.",
+  "websiteUrl": "https://cursor.com",
+  "logoUrl": "https://cursor.com/favicon.ico",
+  "pricingModel": "freemium",
+  "tags": ["coding", "developer-tools", "ai"],
+  "aiSummary": "An IDE with built-in AI assistance for writing and refactoring code.",
+  "latestVersion": "0.45.0",
+  "launchDate": "2023-03-01T00:00:00.000Z",
+  "status": "active",
+  "featured": true,
+  "verified": true,
+  "productHuntId": "ph-cursor-demo-001",
+  "productHuntUrl": "https://www.producthunt.com/posts/cursor",
+  "source": "n8n",
+  "sourceUrl": "https://www.producthunt.com/posts/cursor",
+  "categories": ["developer-tools", "productivity"]
+}
+```
+
+Duplicate-safe update example (same tool, changed description):
+
+```http
+POST http://localhost:3000/api/tools/upsert
+Content-Type: application/json
+x-api-key: YOUR_N8N_API_KEY
+
+{
+  "name": "Cursor",
+  "slug": "cursor",
+  "websiteUrl": "https://cursor.com",
+  "productHuntId": "ph-cursor-demo-001",
+  "shortDescription": "Updated short description from n8n",
+  "status": "active",
+  "source": "n8n"
+}
+```
+
+---
+
+## 2. Replace Pricing
+
+`POST /api/tools/pricing`
+
+Replaces all pricing plans for the target tool.
+
+```http
+POST http://localhost:3000/api/tools/pricing
+Content-Type: application/json
+x-api-key: YOUR_N8N_API_KEY
+
+{
+  "slug": "cursor",
+  "plans": [
+    {
+      "pricingModel": "freemium",
+      "planName": "Hobby",
+      "price": 0,
+      "currency": "USD",
+      "billingCycle": "monthly",
+      "features": ["Limited completions", "Community support"],
+      "isPopular": false
+    },
+    {
+      "pricingModel": "subscription",
+      "planName": "Pro",
+      "price": 20,
+      "currency": "USD",
+      "billingCycle": "monthly",
+      "features": ["Unlimited completions", "Priority support"],
+      "isPopular": true
+    }
+  ]
+}
+```
+
+Identify tool by `toolId`, `slug`, or `productHuntId`.
+
+---
+
+## 3. Insert Release Notes
+
+`POST /api/tools/releases`
+
+Inserts release notes and ignores duplicates by `(toolId + version)`.
+
+```http
+POST http://localhost:3000/api/tools/releases
+Content-Type: application/json
+x-api-key: YOUR_N8N_API_KEY
+
+{
+  "slug": "cursor",
+  "releases": [
+    {
+      "version": "0.45.0",
+      "title": "Composer improvements",
+      "notes": "Improved multi-file editing and faster agent responses.",
+      "releaseDate": "2026-07-01T00:00:00.000Z"
+    },
+    {
+      "version": "0.44.0",
+      "title": "Bug fixes",
+      "notes": "Stability improvements and indexing fixes."
+    }
+  ]
+}
+```
+
+Re-sending the same payload skips duplicate versions.
+
+---
+
+## 4. List Tools
+
+`GET /api/tools`
+
+Supports pagination, search, category, featured, and verified filters.
+
+```http
+GET http://localhost:3000/api/tools?page=1&limit=20
+```
+
+Search:
+
+```http
+GET http://localhost:3000/api/tools?search=cursor&page=1&limit=10
+```
+
+Category filter:
+
+```http
+GET http://localhost:3000/api/tools?category=developer-tools
+```
+
+Featured + verified:
+
+```http
+GET http://localhost:3000/api/tools?featured=true&verified=true
+```
+
+---
+
+## 5. Get Tool By Slug
+
+`GET /api/tools/[slug]`
+
+Returns categories, pricing, and release notes.
+
+```http
+GET http://localhost:3000/api/tools/cursor
+```
+
+---
+
+## Expected Response Shape
+
+Success:
+
+```json
+{
+  "success": true,
+  "data": {}
+}
+```
+
+Error:
+
+```json
+{
+  "success": false,
+  "error": "Human-readable message"
+}
+```
+
+---
+
+## Quick PowerShell Smoke Test
+
+```powershell
+$base = "http://localhost:3000"
+$headers = @{
+  "Content-Type" = "application/json"
+  "x-api-key" = $env:N8N_API_KEY
+}
+
+Invoke-RestMethod -Method Post -Uri "$base/api/tools/upsert" -Headers $headers -Body (@{
+  name = "Cursor"
+  slug = "cursor"
+  websiteUrl = "https://cursor.com"
+  productHuntId = "ph-cursor-demo-001"
+  source = "n8n"
+  status = "active"
+} | ConvertTo-Json)
+
+Invoke-RestMethod -Method Get -Uri "$base/api/tools/cursor"
+```

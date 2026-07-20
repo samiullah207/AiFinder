@@ -1,0 +1,192 @@
+generator client {
+  provider = "prisma-client"
+  output   = "./client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==================== ENUMS ====================
+
+enum ToolStatus {
+  pending
+  active
+  inactive
+  archived
+}
+
+enum PricingModel {
+  free
+  freemium
+  paid
+  subscription
+  open_source
+  contact_sales
+}
+
+enum BillingCycle {
+  monthly
+  annual
+  one_time
+  per_seat
+}
+
+enum DataSource {
+  manual
+  product_hunt
+  n8n
+  import
+}
+
+// ==================== MODELS ====================
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  role      String   @default("user")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  profile       Profile?
+  favorites     Favorite[]
+  searchHistory SearchHistory[]
+}
+
+model Profile {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  name      String?
+  avatarUrl String?
+  bio       String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Category {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  iconUrl     String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tools ToolCategory[]
+
+  @@index([slug])
+}
+
+model AITool {
+  id               String       @id @default(uuid())
+  name             String
+  slug             String       @unique
+  description      String?
+  shortDescription String?
+  websiteUrl       String?
+  logoUrl          String?
+  pricingModel     PricingModel @default(free)
+  tags             String[]
+  aiSummary        String?
+  latestVersion    String?
+  launchDate       DateTime?
+  status           ToolStatus   @default(pending)
+  featured         Boolean      @default(false)
+  verified         Boolean      @default(false)
+  viewCount        Int          @default(0)
+
+  productHuntId  String?    @unique
+  productHuntUrl String?
+  source         DataSource @default(manual)
+  sourceUrl      String?
+  lastSyncedAt   DateTime?
+  lastUpdatedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  categories   ToolCategory[]
+  pricing      Pricing[]
+  releaseNotes ReleaseNote[]
+  favorites    Favorite[]
+
+  @@index([status])
+  @@index([featured])
+  @@index([pricingModel])
+  @@index([source])
+  @@index([createdAt])
+}
+
+model ToolCategory {
+  toolId     String
+  categoryId String
+
+  tool     AITool   @relation(fields: [toolId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([toolId, categoryId])
+}
+
+model Pricing {
+  id           String        @id @default(uuid())
+  toolId       String
+  pricingModel PricingModel
+  planName     String
+  price        Decimal?      @db.Decimal(10, 2)
+  currency     String        @default("USD")
+  billingCycle BillingCycle?
+  features     String[]
+  isPopular    Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  tool AITool @relation(fields: [toolId], references: [id], onDelete: Cascade)
+
+  @@index([toolId])
+}
+
+model ReleaseNote {
+  id          String    @id @default(uuid())
+  toolId      String
+  version     String
+  title       String?
+  notes       String
+  releaseDate DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tool AITool @relation(fields: [toolId], references: [id], onDelete: Cascade)
+
+  @@unique([toolId, version])
+  @@index([toolId])
+}
+
+model Favorite {
+  id        String   @id @default(uuid())
+  userId    String
+  toolId    String
+  createdAt DateTime @default(now())
+
+  user User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tool AITool @relation(fields: [toolId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, toolId])
+  @@index([userId])
+  @@index([toolId])
+}
+
+model SearchHistory {
+  id          String   @id @default(uuid())
+  userId      String?
+  query       String
+  resultCount Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([query])
+  @@index([createdAt])
+}
